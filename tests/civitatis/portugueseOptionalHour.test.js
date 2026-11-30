@@ -320,7 +320,9 @@ test('Calendar: an unknown-time reservation still lands in isSameDay/date-groupe
   // same dateObj/anchor is used for both known- and unknown-time events.
   const idx = SOURCE.indexOf('function useCalendarEvents()');
   const body = SOURCE.slice(idx, SOURCE.indexOf('\nfunction ', idx + 10));
-  assert.match(body, /const dateObj = new Date\(raw \+ \(raw\.includes\('T'\) \? '' : 'T09:00:00'\)\)/);
+  // 2026-11-30: a KNOWN time now places the event at its real hour; an unknown
+  // time still falls back to the same 09:00 anchor — the date always comes from raw.
+  assert.match(body, /const dateObj = new Date\(raw\.includes\('T'\) \? raw : `\$\{String\(raw\)\.slice\(0, 10\)\}T\$\{hm \|\| '09:00'\}:00`\);/);
   assert.doesNotMatch(body, /if\s*\(!r\.time\)\s*return null/, 'an unknown-time reservation must not be filtered out of the calendar');
 });
 

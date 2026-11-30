@@ -290,7 +290,7 @@ test('every role (including the 3 non-admin ones) is granted "activity" page acc
 });
 
 test('the /activity route renders SonHareketlerPage on both the desktop and mobile branches of PageRouter', () => {
-  const routerIdx = SOURCE.indexOf('function PageRouter({ base, param, isMobile, navigate }) {');
+  const routerIdx = SOURCE.indexOf('function PageRouter({ base, param, subParam, isMobile, navigate }) {');
   const routerBody = SOURCE.slice(routerIdx, SOURCE.indexOf('\nfunction ', routerIdx + 10));
   const matches = routerBody.match(/base === "activity"\) return <SonHareketlerPage/g) || [];
   assert.equal(matches.length, 2, 'expected the activity route in both the isMobile block and the desktop fallback');

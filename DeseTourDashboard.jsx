@@ -11858,6 +11858,93 @@ function DailyView({ date, events }) {
   );
 }
 
+// TESTABLE:_calLabels:start
+// Short tour + language labels for the calendar cells.
+function _calTourShort(name) {
+  const n = String(name || '').trim();
+  const known = [[/bosforo|bosphorus|bósforo|crociera/i, 'Bosforo'], [/topkap/i, 'Topkapı'], [/estambul hist|istanbul hist|histórica/i, 'Estambul Hist.'], [/grand bazaar|gran bazar|grande bazar/i, 'Grand Bazaar'], [/hagia|ayasofya|santa sof/i, 'Ayasofya']];
+  for (const [re, label] of known) if (re.test(n)) return label;
+  const words = n.split(/\s+/).slice(0, 2).join(' ');
+  return words.length > 16 ? words.slice(0, 15) + '…' : (words || '—');
+}
+const _CAL_LANG = { 'İspanyolca': 'ES', 'İtalyanca': 'IT', 'Portekizce': 'PT', 'İngilizce': 'EN', 'Türkçe': 'TR', 'Fransızca': 'FR', 'Almanca': 'DE', 'Rusça': 'RU' };
+function _calLangShort(lang) { const l = String(lang || '').trim(); return _CAL_LANG[l] || (l ? l.slice(0, 2).toLocaleUpperCase('tr-TR') : ''); }
+// TESTABLE:_calLabels:end
+
+// TESTABLE:_calMergeSuggestions:start
+// Operational suggestions: the same tour in the same language on two
+// consecutive days → ask Civitatis to move the smaller group by one day
+// (Civitatis gives ±1 day options) so both run as ONE operation.
+// events: calendar events (non-cancelled). Only tours from tomorrow on.
+function _calMergeSuggestions(events, todayISO, horizonDays) {
+  const addD = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const from = addD(todayISO, 1), to = addD(todayISO, horizonDays || 90);
+  const groups = new Map();
+  for (const e of events || []) {
+    if (!e || !e.dayISO || e.dayISO < from || e.dayISO > to) continue;
+    const tour = _calTourShort(e.tour), lang = String(e.tourLanguage || '').trim();
+    if (!lang) continue; // without a language a merge cannot be judged
+    const key = `${tour.toLocaleLowerCase('tr-TR')}|${lang}`;
+    if (!groups.has(key)) groups.set(key, new Map());
+    const byDay = groups.get(key);
+    if (!byDay.has(e.dayISO)) byDay.set(e.dayISO, { day: e.dayISO, tour, tourFull: e.tour, lang, pax: 0, items: [], guide: null });
+    const g = byDay.get(e.dayISO);
+    g.pax += Number(e.paxTotal || e.pax || 0); g.items.push(e); if (e.guide) g.guide = e.guide;
+  }
+  const out = [];
+  for (const byDay of groups.values()) {
+    const days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+    const used = new Set();
+    for (let i = 0; i < days.length - 1; i++) {
+      const a = days[i], b = days[i + 1];
+      if (used.has(a.day) || used.has(b.day) || addD(a.day, 1) !== b.day) continue;
+      // Move the smaller group; on a tie keep the day that already has a
+      // guide, otherwise move the later day to the earlier one.
+      let move = b, keep = a;
+      if (a.pax < b.pax || (a.pax === b.pax && !a.guide && b.guide)) { move = a; keep = b; }
+      used.add(a.day); used.add(b.day);
+      out.push({ key: `${move.day}>${keep.day}|${move.tour}|${move.lang}`, tour: keep.tourFull, tourShort: keep.tour, lang: keep.lang,
+        move: { day: move.day, pax: move.pax, items: move.items, guide: move.guide },
+        keep: { day: keep.day, pax: keep.pax, items: keep.items, guide: keep.guide },
+        totalPax: move.pax + keep.pax, direction: move.day < keep.day ? 'later' : 'earlier' });
+    }
+  }
+  return out.sort((x, y) => (x.move.day < x.keep.day ? x.move.day : x.keep.day).localeCompare(y.move.day < y.keep.day ? y.move.day : y.keep.day));
+}
+// TESTABLE:_calMergeSuggestions:end
+
+function CalMergeSuggestions({ events }) {
+  const openQuickView = useContext(CalendarQuickViewContext);
+  const todayISO = (() => { const d = new Date(CAL_TODAY); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  const list = useMemo(() => _calMergeSuggestions(events, todayISO, 90), [events, todayISO]);
+  const dl = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', weekday: 'short' });
+  const code = (e) => e.externalBookingId ? (/^\d+$/.test(String(e.externalBookingId)) ? 'A' + e.externalBookingId : e.externalBookingId) : (e.resNumber || '');
+  const who = (items) => items.map((e, i) => (
+    <span key={e.id}>{i ? ', ' : ''}<span role="button" tabIndex={0} onClick={() => openQuickView && openQuickView(e.id)} style={{ color: C.goldText, cursor: 'pointer', textDecoration: 'underline', textDecorationColor: C.borderLight }}>{e.guest}</span>{code(e) ? <span style={{ color: C.textFaint }}> ({code(e)})</span> : null}</span>
+  ));
+  return (
+    <div data-testid="cal-merge-suggestions" style={{ background: C.white, border: `1px solid ${C.border}`, borderRadius: 12, padding: '16px 18px', marginTop: 16, fontFamily: "'Geist',sans-serif" }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>Operasyonel öneriler {list.length ? `(${list.length})` : ''}</div>
+        <div style={{ fontSize: 11.5, color: C.textMuted }}>Aynı tur + aynı dil, art arda iki gün · önümüzdeki 90 gün</div>
+      </div>
+      <div style={{ fontSize: 12.5, color: C.textMuted, lineHeight: 1.55, margin: '6px 0 10px' }}>
+        Civitatis ±1 gün opsiyon veriyor. Aşağıdaki grupları Civitatis'ten tarih değişikliği isteyerek tek operasyonda birleştirirseniz bir rehber ve bir operasyon gideri azalır.
+      </div>
+      {list.length === 0 ? <div style={{ fontSize: 13, color: C.textFaint }}>Şu an birleştirilebilecek art arda gün yok.</div> : list.map(s => (
+        <div key={s.key} data-testid="cal-merge-item" style={{ borderTop: `1px solid ${C.borderLight}`, padding: '10px 0', fontSize: 13, color: C.text, lineHeight: 1.6 }}>
+          <div style={{ fontWeight: 600 }}>{s.tour} · {s.lang} <span style={{ color: C.textMuted, fontWeight: 400 }}>→ toplam {s.totalPax} kişi, tek operasyon</span></div>
+          <div>
+            <b>{dl(s.move.day)}</b> ({s.move.pax} kişi: {who(s.move.items)}) grubunu <b>{dl(s.keep.day)}</b> tarihine {s.direction === 'earlier' ? 'çekin' : 'erteleyin'};
+            {' '}orada {s.keep.pax} kişi var ({who(s.keep.items)}){s.keep.guide ? ` · rehber: ${s.keep.guide}` : ''}.
+          </div>
+          <div style={{ fontSize: 12, color: C.textMuted }}>Kazanç: 1 operasyon daha az (≈ €150 rehber ücreti ve o günün operasyon giderleri){s.move.guide ? ` · Not: ${dl(s.move.day)} için atanmış rehber (${s.move.guide}) boşa çıkar.` : ''}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function MonthlyView({ monthStart, events, onSelectDay, isMobile }) {
   const openQuickView = useContext(CalendarQuickViewContext);
   const firstDay = new Date(monthStart.getFullYear(), monthStart.getMonth(), 1);
@@ -11902,7 +11989,7 @@ function MonthlyView({ monthStart, events, onSelectDay, isMobile }) {
             <div key={i}
               onClick={() => onSelectDay && onSelectDay(cell)}
               style={{
-                minHeight: isMobile ? 46 : 100,
+                minHeight: isMobile ? 46 : 132,
                 borderRight: (i+1)%7===0 ? "none" : `1px solid ${C.borderLight}`,
                 borderBottom: i < 35 ? `1px solid ${C.borderLight}` : "none",
                 padding: isMobile ? "4px 2px" : "6px 6px 4px",
@@ -11935,26 +12022,31 @@ function MonthlyView({ monthStart, events, onSelectDay, isMobile }) {
                 )
               ) : (
                 <>
-                  {cellEvents.slice(0,2).map((ev,ei) => {
+                  {cellEvents.slice().sort((a, b) => a.date - b.date).slice(0,4).map((ev,ei) => {
                     const col = CAL_OP_COLOR[ev.opStatus] || CAL_OP_COLOR["Hazırlanıyor"];
+                    const lang = _calLangShort(ev.tourLanguage);
                     return (
-                      <div key={ei} className="cal-event" {..._quickViewTriggerProps(openQuickView, ev.id, `${ev.guest} rezervasyonunu görüntüle`)} style={{
-                        padding:"2px 5px", borderRadius:4, marginBottom:2,
+                      <div key={ei} className="cal-event" data-testid="cal-month-event" title={`${ev.tour}${ev.tourLanguage ? " · " + ev.tourLanguage : ""} · ${ev.guest} · ${ev.paxTotal || ev.pax} kişi${ev.guide ? " · Rehber: " + ev.guide : " · Rehber atanmadı"}`} {..._quickViewTriggerProps(openQuickView, ev.id, `${ev.guest} rezervasyonunu görüntüle`)} style={{
+                        padding:"3px 6px", borderRadius:5, marginBottom:3,
                         background:col.bg, borderLeft:`3px solid ${col.border}`,
-                        fontSize:10.5, color:col.text,
+                        fontSize:11, color:col.text, lineHeight:1.35,
                         fontFamily:"'Geist',sans-serif",
-                        overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap",
-                        cursor:"pointer",
+                        overflow:"hidden", cursor:"pointer",
                       }}>
-                        {ev.timeKnown ? fmtHHMM(ev.date).slice(0,5) : "—:—"} {ev.flag} {ev.guest.split(" ")[0]}
+                        <div style={{ whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis", fontWeight:600 }}>
+                          {ev.timeKnown ? fmtHHMM(ev.date).slice(0,5) : "—:—"} {_calTourShort(ev.tour)}{lang ? <span style={{ marginLeft:4, padding:"0 4px", borderRadius:3, background:"rgba(27,45,79,0.10)", fontSize:9.5, fontWeight:700, letterSpacing:".03em" }}>{lang}</span> : null}
+                        </div>
+                        <div style={{ whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis", opacity:.85 }}>
+                          {ev.guest.split(" ")[0]} · {ev.paxTotal || ev.pax} kişi{ev.guide ? "" : " · ⚠︎ rehber yok"}
+                        </div>
                       </div>
                     );
                   })}
-                  {cellEvents.length > 2 && (
+                  {cellEvents.length > 4 && (
                     <div style={{
                       fontSize:10.5, color:C.textFaint,
                       fontFamily:"'Geist',sans-serif", paddingLeft:2,
-                    }}>+{cellEvents.length-2} daha</div>
+                    }}>+{cellEvents.length-4} daha</div>
                   )}
                 </>
               )}
@@ -12367,7 +12459,10 @@ function useCalendarEvents() {
       // real clock time or an honest "unknown" placeholder — it never
       // invents a displayed time for a reservation whose Hour was never
       // provided.
-      const dateObj = new Date(raw + (raw.includes('T') ? '' : 'T09:00:00'));
+      // Known check-in time → the event sits at its real hour (it used to be
+      // anchored at 09:00 for every booking, so every label read 09:00).
+      const hm = r.time && /^\d{1,2}:\d{2}/.test(String(r.time)) ? String(r.time).slice(0, 5).padStart(5, '0') : null;
+      const dateObj = new Date(raw.includes('T') ? raw : `${String(raw).slice(0, 10)}T${hm || '09:00'}:00`);
       if (isNaN(dateObj.getTime())) return null;
       const guideName = r.guide || r.guideName || null;
       return {
@@ -12383,6 +12478,11 @@ function useCalendarEvents() {
         // existing tour-name truncation below still measures/slices the
         // plain name, never the language suffix — see formatReservationTourLabel.
         tourLanguage: r.tourLanguage || null,
+        tourId:  r.tourId || null,
+        dayISO:  String(raw).slice(0, 10),
+        resNumber: r.resNumber || null,
+        externalBookingId: r.externalBookingId || null,
+        paxTotal: (parseInt(r.pax || r.paxAdult || 0) || 0) + (parseInt(r.paxChild || 0) || 0),
         guide:   guideName,
         guideOk: !!guideName,
         payStatus: r.payStatus || null,
@@ -12394,13 +12494,35 @@ function useCalendarEvents() {
   }).filter(Boolean);
 }
 
-function CalendarPage() {
+// The calendar's view and position live in the address
+// (#/calendar/<gunluk|haftalik|aylik>/<offset>), so the browser's Back
+// button returns to the previous calendar view instead of leaving the page.
+const _CAL_VIEW_FROM_URL = { gunluk: "daily", haftalik: "weekly", aylik: "monthly" };
+const _CAL_VIEW_TO_URL = { daily: "gunluk", weekly: "haftalik", monthly: "aylik" };
+function CalendarPage({ param, subParam, navigate }) {
   const { isMobile } = useBreakpoint();
+  const urlView = _CAL_VIEW_FROM_URL[param] || null;
+  const urlOffset = Number.isFinite(Number(subParam)) ? Math.trunc(Number(subParam)) : 0;
   // Mobile never opens on the desktop weekly grid (Phase 9).
-  const [view, setView]         = useState(() => isMobile ? "daily" : "weekly");   // "daily" | "weekly" | "monthly"
-  const [weekOffset, setWeekOffset] = useState(0);
-  const [dayOffset, setDayOffset]   = useState(0);
-  const [monthOffset, setMonthOffset] = useState(0);
+  const [view, setViewState]    = useState(() => urlView || (isMobile ? "daily" : "weekly"));   // "daily" | "weekly" | "monthly"
+  const [weekOffset, setWeekOffset] = useState(urlView === "weekly" ? urlOffset : 0);
+  const [dayOffset, setDayOffset]   = useState(urlView === "daily" ? urlOffset : 0);
+  const [monthOffset, setMonthOffset] = useState(urlView === "monthly" ? urlOffset : 0);
+  // Back / forward in the browser → follow the address.
+  useEffect(() => {
+    if (!urlView) return;
+    setViewState(urlView);
+    if (urlView === "daily") setDayOffset(urlOffset);
+    else if (urlView === "weekly") setWeekOffset(urlOffset);
+    else setMonthOffset(urlOffset);
+  }, [urlView, urlOffset]);
+  // Every view / date change is a new history entry.
+  function goTo(v, offset) {
+    if (navigate) navigate(`/calendar/${_CAL_VIEW_TO_URL[v]}/${offset}`);
+    else { setViewState(v); (v === "daily" ? setDayOffset : v === "weekly" ? setWeekOffset : setMonthOffset)(offset); }
+  }
+  const offsetOf = (v) => v === "daily" ? dayOffset : v === "weekly" ? weekOffset : monthOffset;
+  const setView = (v) => goTo(v, offsetOf(v));
   const CAL_EVENTS_LIVE = useCalendarEvents();
   // Quick View lives in THIS page's state, so opening/closing it never
   // touches view/weekOffset/dayOffset/monthOffset or the scroll position.
@@ -12449,17 +12571,16 @@ function CalendarPage() {
     return monthStart.toLocaleDateString("tr-TR",{month:"long",year:"numeric"});
   }
 
-  function goBack()    { effectiveView==="daily"?setDayOffset(o=>o-1):effectiveView==="weekly"?setWeekOffset(o=>o-1):setMonthOffset(o=>o-1); }
-  function goForward() { effectiveView==="daily"?setDayOffset(o=>o+1):effectiveView==="weekly"?setWeekOffset(o=>o+1):setMonthOffset(o=>o+1); }
-  function goToday()   { setDayOffset(0); setWeekOffset(0); setMonthOffset(0); }
+  function goBack()    { goTo(effectiveView, offsetOf(effectiveView) - 1); }
+  function goForward() { goTo(effectiveView, offsetOf(effectiveView) + 1); }
+  function goToday()   { setDayOffset(0); setWeekOffset(0); setMonthOffset(0); goTo(effectiveView, 0); }
 
   const mobileViewTabs = [{k:"daily",l:"Gün"},{k:"monthly",l:"Ay"}];
   const desktopViewTabs = [{k:"daily",l:"Günlük"},{k:"weekly",l:"Haftalık"},{k:"monthly",l:"Aylık"}];
 
   function selectDayFromMonth(d) {
     const diff = Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate()) - new Date(CAL_TODAY.getFullYear(),CAL_TODAY.getMonth(),CAL_TODAY.getDate())) / 86400000);
-    setDayOffset(diff);
-    setView("daily");
+    goTo("daily", diff);
   }
 
   return (
@@ -12558,7 +12679,7 @@ function CalendarPage() {
       </div>
 
       {}
-      <div className="rsp-split" style={{ display:"grid", gridTemplateColumns:"minmax(0, 1fr) 280px", gap:20, alignItems:"start" }}>
+      <div className="rsp-split" style={{ display:"grid", gridTemplateColumns: effectiveView === "monthly" && !isMobile ? "minmax(0, 1fr)" : "minmax(0, 1fr) 280px", gap:20, alignItems:"start" }}>
 
         {}
         <div>
@@ -12588,6 +12709,7 @@ function CalendarPage() {
           ) : (
             <MonthlyView monthStart={monthStart} events={visibleEvents} onSelectDay={selectDayFromMonth}/>
           )}
+          <CalMergeSuggestions events={CAL_EVENTS_LIVE}/>
         </div>
 
         {}
@@ -30956,7 +31078,7 @@ function _LegacyRedirect({ to }) {
 }
 // TESTABLE:_LegacyRedirect:end
 
-function PageRouter({ base, param, isMobile, navigate }) {
+function PageRouter({ base, param, subParam, isMobile, navigate }) {
   const auth = useAuthContext();
   const role = auth.role;
 
@@ -31040,7 +31162,7 @@ function PageRouter({ base, param, isMobile, navigate }) {
     return <AcenteDetailPage agencyId={param} onBack={()=>navigate('/agencies')}/>;
   if (base === "agencies")  return <AcentelerPage onSelect={id=>navigate('/agencies/'+id)}/>;
 
-  if (base === "calendar")  return <CalendarPage/>;
+  if (base === "calendar")  return <CalendarPage param={param} subParam={subParam} navigate={navigate}/>;
   if (base === "reminders") return <RemindersPage/>;
   if (base === "reports")   return <ReportsPage/>;
   if (base === "settings")  return <SettingsPage/>;
@@ -31443,7 +31565,7 @@ function App() {
             since flex-grow has no extra space to give once content alone
             exceeds the shell's minHeight. No route/page component changed. */}
         <div className="fade" key={path} style={{flex:"1 0 auto"}}>
-          <PageRouter base={base} param={param} isMobile={isMobile} navigate={navigate}/>
+          <PageRouter base={base} param={param} subParam={subParam} isMobile={isMobile} navigate={navigate}/>
         </div>
         {!isMobile && <AppFooter/>}
       </main>

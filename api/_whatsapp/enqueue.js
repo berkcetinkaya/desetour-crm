@@ -177,11 +177,11 @@ async function enqueueGuideAssignmentMessage({ db, reservationId, note, delayMin
 // What really happened to the guide's own WhatsApp message (the worker
 // has already run): sent, or not — and why. Until Meta approves the
 // templates every guide message fails, so the team is told to call.
-async function guideMessageLine(db, opKey, guide) {
+async function guideMessageLine(db, opKey, guide, nowMs = Date.now()) {
   if (!guide || !normalizePhone(guide.phone)) return '⚠️ Rehberin telefonu kayıtlı değil: WhatsApp bilgisi gönderilemedi, rehbere siz haber verin';
   const { data: msg } = await db.from('whatsapp_messages').select('status,last_error,next_attempt_at').eq('idempotency_key', `guide_assigned:${opKey}`).maybeSingle();
   if (msg && ['sent', 'delivered', 'read'].includes(msg.status)) return '📲 Rehbere WhatsApp ile tur bilgisi gönderildi';
-  if (msg && msg.status === 'queued' && msg.next_attempt_at && new Date(msg.next_attempt_at).getTime() > Date.now()) {
+  if (msg && msg.status === 'queued' && msg.next_attempt_at && new Date(msg.next_attempt_at).getTime() > nowMs) {
     const at = new Date(msg.next_attempt_at).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
     return `⏰ Rehbere WhatsApp bilgisi ${at}'da gönderilecek`;
   }
@@ -190,7 +190,7 @@ async function guideMessageLine(db, opKey, guide) {
   return '✋ Rehbere WhatsApp bilgisi gönderilmedi (atamada "Gönderme" seçildi): rehbere siz haber verin';
 }
 
-async function guideAssignmentNotice(db, r, k) {
+async function guideAssignmentNotice(db, r, k, nowMs) {
   const [{ data: guide }, { data: sibs }, { data: tour }] = await Promise.all([
     db.from('guides').select('id,full_name,phone').eq('id', r.guide_id).maybeSingle(),
     db.from('reservations').select(RES_COLS).eq('check_in', r.check_in).eq('tour_id', r.tour_id).eq('guide_id', r.guide_id),
@@ -199,7 +199,7 @@ async function guideAssignmentNotice(db, r, k) {
   const name = (guide && guide.full_name) || r.guide_name || 'Rehber';
   const b = buildGuideBrief({ reservations: sibs && sibs.length ? sibs : [r], guideName: name, tour, tourName: (tour && tour.name) || r.destination });
   const lines = [`🧑‍🏫 Rehber: ${name}`, `🧭 Tur: ${b.tourName}${b.language !== '—' ? ` (${b.language})` : ''}`, `📅 Tarih: ${b.dateLabel} ${b.time}`, `📍 Buluşma: ${b.meetingPoint}`, ...(b.startKnown ? [] : ['⚠️ Rezervasyonda saat girilmemiş: rehbere saati siz iletin']), `👥 Misafir: ${b.guests}`,
-    await guideMessageLine(db, k, guide), `🔗 https://crm.desetour.com/#/reservations/${r.id}`];
+    await guideMessageLine(db, k, guide, nowMs), `🔗 https://crm.desetour.com/#/reservations/${r.id}`];
   return { title: `Rehber atandı: ${name}`, details: lines.join(' | ') };
 }
 
@@ -231,7 +231,7 @@ async function notifyGuideAssignments({ db, notify, sinceMinutes = 2880, todayIS
       const { data: chosen } = await db.from('whatsapp_messages').select('id').eq('idempotency_key', `guide_assigned:${k}`).maybeSingle();
       if (!chosen) continue;
     }
-    const n = await guideAssignmentNotice(db, r, k);
+    const n = await guideAssignmentNotice(db, r, k, now().getTime());
     const res = await notify({ eventType: 'crm_event_guide_assigned', title: n.title, details: n.details, key: `guide_assigned_team:${k}` });
     if (!res.ok) { out.skipped = res.error; break; }
     if (!res.duplicate && (res.ids.length || res.channel === 'telegram')) out.announced += 1;

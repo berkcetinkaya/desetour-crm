@@ -466,7 +466,7 @@ test('[12] the shared filterByDateRange() helper is completely unchanged by this
 
 test('[13] Calendar logic (useCalendarEvents / CalendarPage) is untouched by this fix', () => {
   const idx = SOURCE.indexOf('function useCalendarEvents()');
-  const body = SOURCE.slice(idx, SOURCE.indexOf('\nfunction CalendarPage()', idx));
+  const body = SOURCE.slice(idx, SOURCE.indexOf('\nfunction CalendarPage(', idx));
   assert.match(body, /\.filter\(r => r\.opStatus !== "İptal"\)/);
   assert.match(body, /const raw = r\.checkIn \|\| r\.travelStart \|\| r\.check_in \|\| r\.date \|\| null;/);
   assert.doesNotMatch(body, /_filterReportReservationsByTourPeriod/);
