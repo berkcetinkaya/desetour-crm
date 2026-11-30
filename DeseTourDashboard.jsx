@@ -11872,12 +11872,17 @@ function _calLangShort(lang) { const l = String(lang || '').trim(); return _CAL_
 // TESTABLE:_calLabels:end
 
 // TESTABLE:_calMergeSuggestions:start
-// Operational suggestions: the same tour in the same language on two
-// consecutive days → ask Civitatis to move the smaller group by one day
-// (Civitatis gives ±1 day options) so both run as ONE operation.
-// events: calendar events (non-cancelled). Only tours from tomorrow on.
+// Operational suggestions: the same tour in the same language within
+// MERGE_WINDOW_DAYS of each other → ask Civitatis to move the other groups
+// to one day so they run as ONE operation (owner rule 2026-11-30: ±2 days).
+// Each suggestion = one target day + the groups to move there; the target is
+// the day that gathers the most groups, then the most guests already there
+// (then a day with a guide, then the earlier day). events: calendar events
+// (non-cancelled). Only tours from tomorrow on.
+const _CAL_MERGE_WINDOW_DAYS = 2;
 function _calMergeSuggestions(events, todayISO, horizonDays) {
   const addD = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const gap = (x, y) => Math.round(Math.abs(Date.parse(x + 'T12:00:00Z') - Date.parse(y + 'T12:00:00Z')) / 86400000);
   const from = addD(todayISO, 1), to = addD(todayISO, horizonDays || 90);
   const groups = new Map();
   for (const e of events || []) {
@@ -11893,23 +11898,25 @@ function _calMergeSuggestions(events, todayISO, horizonDays) {
   }
   const out = [];
   for (const byDay of groups.values()) {
-    const days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
-    const used = new Set();
-    for (let i = 0; i < days.length - 1; i++) {
-      const a = days[i], b = days[i + 1];
-      if (used.has(a.day) || used.has(b.day) || addD(a.day, 1) !== b.day) continue;
-      // Move the smaller group; on a tie keep the day that already has a
-      // guide, otherwise move the later day to the earlier one.
-      let move = b, keep = a;
-      if (a.pax < b.pax || (a.pax === b.pax && !a.guide && b.guide)) { move = a; keep = b; }
-      used.add(a.day); used.add(b.day);
-      out.push({ key: `${move.day}>${keep.day}|${move.tour}|${move.lang}`, tour: keep.tourFull, tourShort: keep.tour, lang: keep.lang,
-        move: { day: move.day, pax: move.pax, items: move.items, guide: move.guide },
+    let left = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+    for (;;) {
+      let best = null;
+      for (const t of left) {
+        const members = left.filter(g => gap(g.day, t.day) <= _CAL_MERGE_WINDOW_DAYS);
+        if (members.length < 2) continue;
+        const score = [members.length, t.pax, t.guide ? 1 : 0];
+        if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && (score[1] > best.score[1] || (score[1] === best.score[1] && score[2] > best.score[2])))) best = { t, members, score };
+      }
+      if (!best) break;
+      const keep = best.t, moves = best.members.filter(g => g !== keep);
+      out.push({ key: `${keep.day}|${keep.tour}|${keep.lang}`, tour: keep.tourFull, tourShort: keep.tour, lang: keep.lang,
         keep: { day: keep.day, pax: keep.pax, items: keep.items, guide: keep.guide },
-        totalPax: move.pax + keep.pax, direction: move.day < keep.day ? 'later' : 'earlier' });
+        moves: moves.map(m => ({ day: m.day, pax: m.pax, items: m.items, guide: m.guide, days: gap(m.day, keep.day), direction: m.day > keep.day ? 'earlier' : 'later' })),
+        totalPax: best.members.reduce((n, g) => n + g.pax, 0), saved: moves.length });
+      left = left.filter(g => !best.members.includes(g));
     }
   }
-  return out.sort((x, y) => (x.move.day < x.keep.day ? x.move.day : x.keep.day).localeCompare(y.move.day < y.keep.day ? y.move.day : y.keep.day));
+  return out.sort((x, y) => x.keep.day.localeCompare(y.keep.day));
 }
 // TESTABLE:_calMergeSuggestions:end
 
@@ -11926,19 +11933,21 @@ function CalMergeSuggestions({ events }) {
     <div data-testid="cal-merge-suggestions" style={{ background: C.white, border: `1px solid ${C.border}`, borderRadius: 12, padding: '16px 18px', marginTop: 16, fontFamily: "'Geist',sans-serif" }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>Operasyonel öneriler {list.length ? `(${list.length})` : ''}</div>
-        <div style={{ fontSize: 11.5, color: C.textMuted }}>Aynı tur + aynı dil, art arda iki gün · önümüzdeki 90 gün</div>
+        <div style={{ fontSize: 11.5, color: C.textMuted }}>Aynı tur + aynı dil, en fazla {_CAL_MERGE_WINDOW_DAYS} gün arayla · önümüzdeki 90 gün</div>
       </div>
       <div style={{ fontSize: 12.5, color: C.textMuted, lineHeight: 1.55, margin: '6px 0 10px' }}>
-        Civitatis ±1 gün opsiyon veriyor. Aşağıdaki grupları Civitatis'ten tarih değişikliği isteyerek tek operasyonda birleştirirseniz bir rehber ve bir operasyon gideri azalır.
+        Aynı tur ve dildeki gruplar {_CAL_MERGE_WINDOW_DAYS} gün içindeyse Civitatis'ten tarih değişikliği isteyip tek operasyonda birleştirebilirsiniz; her birleşmede bir rehber ve bir operasyon gideri azalır.
       </div>
-      {list.length === 0 ? <div style={{ fontSize: 13, color: C.textFaint }}>Şu an birleştirilebilecek art arda gün yok.</div> : list.map(s => (
+      {list.length === 0 ? <div style={{ fontSize: 13, color: C.textFaint }}>Şu an birleştirilebilecek yakın tarihli grup yok.</div> : list.map(s => (
         <div key={s.key} data-testid="cal-merge-item" style={{ borderTop: `1px solid ${C.borderLight}`, padding: '10px 0', fontSize: 13, color: C.text, lineHeight: 1.6 }}>
-          <div style={{ fontWeight: 600 }}>{s.tour} · {s.lang} <span style={{ color: C.textMuted, fontWeight: 400 }}>→ toplam {s.totalPax} kişi, tek operasyon</span></div>
-          <div>
-            <b>{dl(s.move.day)}</b> ({s.move.pax} kişi: {who(s.move.items)}) grubunu <b>{dl(s.keep.day)}</b> tarihine {s.direction === 'earlier' ? 'çekin' : 'erteleyin'};
-            {' '}orada {s.keep.pax} kişi var ({who(s.keep.items)}){s.keep.guide ? ` · rehber: ${s.keep.guide}` : ''}.
-          </div>
-          <div style={{ fontSize: 12, color: C.textMuted }}>Kazanç: 1 operasyon daha az (≈ €150 rehber ücreti ve o günün operasyon giderleri){s.move.guide ? ` · Not: ${dl(s.move.day)} için atanmış rehber (${s.move.guide}) boşa çıkar.` : ''}</div>
+          <div style={{ fontWeight: 600 }}>{s.tour} · {s.lang} <span style={{ color: C.textMuted, fontWeight: 400 }}>→ <b style={{ color: C.text }}>{dl(s.keep.day)}</b> günü toplam {s.totalPax} kişi, tek operasyon</span></div>
+          {s.moves.map(m => (
+            <div key={m.day}>
+              • <b>{dl(m.day)}</b> ({m.pax} kişi: {who(m.items)}) → <b>{dl(s.keep.day)}</b> tarihine {m.days} gün {m.direction === 'earlier' ? 'öne çekin' : 'erteleyin'}{m.guide ? <span style={{ color: C.amber }}> · {dl(m.day)} için atanmış rehber ({m.guide}) boşa çıkar</span> : null}
+            </div>
+          ))}
+          <div>{dl(s.keep.day)} günü zaten {s.keep.pax} kişi var ({who(s.keep.items)}){s.keep.guide ? ` · rehber: ${s.keep.guide}` : ''}.</div>
+          <div style={{ fontSize: 12, color: C.textMuted }}>Kazanç: {s.saved} operasyon daha az (≈ €{150 * s.saved} rehber ücreti ve o günlerin operasyon giderleri)</div>
         </div>
       ))}
     </div>
