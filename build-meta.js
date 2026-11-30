@@ -1,1 +1,1 @@
-window.__DESETOUR_BUILD__ = {"version":"13.31","major":13,"minor":31,"buildTimestamp":"2026-11-30T09:11:14.707Z","commitSha":"8321e19e57f6582468cc4ad6da10449eead1bf51","commitShaShort":"8321e19","branch":"feature/guide-operation-cost"};
+window.__DESETOUR_BUILD__ = {"version":"13.31","major":13,"minor":31,"buildTimestamp":"2026-11-30T09:16:18.547Z","commitSha":"223106d261a53573c8f809883da9bc0e814837de","commitShaShort":"223106d","branch":"feature/guide-operation-cost"};

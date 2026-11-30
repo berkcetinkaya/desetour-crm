@@ -12713,7 +12713,8 @@ function CalendarPage({ param, subParam, navigate }) {
         </div>
 
         {}
-        <CalSidebar todayEvents={todayEvents} weekEvents={visibleEvents}/>
+        {/* Monthly view: full width; the Operational suggestions replace this summary (owner request 2026-11-30). */}
+        {!(effectiveView === "monthly" && !isMobile) && <CalSidebar todayEvents={todayEvents} weekEvents={visibleEvents}/>}
       </div>
     </div>
     {quickViewResId && <ReservationQuickView resId={quickViewResId} onClose={()=>setQuickViewResId(null)}/>}

@@ -48,3 +48,7 @@ test('calendar view lives in the address so Back returns to the previous view; r
   assert.match(SRC, /<PageRouter base=\{base\} param=\{param\} subParam=\{subParam\}/);
   assert.match(SRC, /T\$\{hm \|\| '09:00'\}:00`/, 'known check-in time is used instead of the fixed 09:00 anchor');
 });
+
+test('monthly view on desktop shows no Operasyon Özeti sidebar; daily/weekly keep it', () => {
+  assert.match(SRC, /\{!\(effectiveView === "monthly" && !isMobile\) && <CalSidebar todayEvents=\{todayEvents\} weekEvents=\{visibleEvents\}\/>\}/);
+});

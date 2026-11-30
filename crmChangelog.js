@@ -107,7 +107,7 @@ const CRM_CHANGELOG = [
     summary: 'Aylık takvim tam genişlikte; her rezervasyonda tur, dil, kişi sayısı ve rehber durumu görünüyor. Takvimin altındaki Operasyonel öneriler, art arda iki güne düşen aynı tur ve dildeki rezervasyonları Civitatis\'ten ±1 gün değişiklik isteyerek tek operasyonda birleştirmeyi öneriyor.',
     categories: ['Yeni Özellik', 'Arayüz'],
     highlights: [
-      'Aylık görünümde her kutuda saat, tur (Bosforo, Topkapı…), dil (IT, ES, PT…), misafir adı, kişi sayısı ve "rehber yok" uyarısı; kutular daha büyük ve günde 4 rezervasyon görünüyor.',
+      'Aylık görünüm tam genişlikte (Operasyon Özeti yerine Operasyonel öneriler); her kutuda saat, tur (Bosforo, Topkapı…), dil (IT, ES, PT…), misafir adı, kişi sayısı ve "rehber yok" uyarısı; kutular daha büyük ve günde 4 rezervasyon görünüyor.',
       'Operasyonel öneriler: aynı tur + aynı dil art arda iki günde ise küçük grubun hangi güne taşınacağı, misafirler ve Civitatis kodlarıyla öneriliyor; birleşince bir rehber ve bir operasyon gideri azalıyor.',
       'Takvimdeki saatler artık rezervasyonun gerçek başlangıç saatini gösteriyor (önceden hepsi 09:00 görünüyordu).',
       'Tarayıcının Geri tuşu takvimde bir önceki görünüme (günlük/haftalık/aylık ve ay) dönüyor; Turlar sayfasına atlamıyor.',
